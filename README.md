@@ -33,10 +33,6 @@ In Convertroo, open **API tokens**, create a key with the `contacts:write` scope
 ```dotenv
 CONVERTROO_API_KEY=your-workspace-key
 CONVERTROO_URL=https://convertroo.com
-
-# Optional defaults
-CONVERTROO_LIST=Newsletter          # list name or list UUID
-CONVERTROO_TAGS=app-users,customers # added to every contact
 CONVERTROO_CONFIRMED=false
 ```
 
@@ -63,7 +59,7 @@ $contactId = Convertroo::addContact(
 );
 ```
 
-Existing contacts are updated, never duplicated. Tags and list membership are additive. When `list` is omitted and no default is configured, list membership is left untouched.
+Existing contacts are updated, never duplicated. Tags and list membership are additive. The list and tags are passed on each call; when `list` is omitted, list membership is left untouched.
 
 ### Only changes are sent
 

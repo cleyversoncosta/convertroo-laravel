@@ -11,13 +11,6 @@ return [
     // (Convertroo → API tokens). Keep it server-side only.
     'key' => env('CONVERTROO_API_KEY'),
 
-    // List used when a call does not name one. A list UUID or a list name.
-    // Leave empty to add contacts without changing any list membership.
-    'list' => env('CONVERTROO_LIST'),
-
-    // Tags added to every contact, on top of the tags passed per call.
-    'tags' => array_values(array_filter(array_map('trim', explode(',', (string) env('CONVERTROO_TAGS', ''))))),
-
     // Mark contacts as confirmed by default. Use true only when your app has
     // verified the address AND holds permission to subscribe it.
     'confirmed' => (bool) env('CONVERTROO_CONFIRMED', false),

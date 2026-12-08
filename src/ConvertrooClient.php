@@ -41,7 +41,7 @@ class ConvertrooClient
     /**
      * Add (or update) one contact.
      *
-     * @param  string|null  $list  List UUID or list name. Null uses the configured default.
+     * @param  string|null  $list  List UUID or list name. Null leaves list membership untouched.
      * @param  array<int, string>  $tags
      * @param  array<string, mixed>  $extra  Other contact fields: first_name, last_name, phone,
      *                                       company, attributes, confirmed.
@@ -93,13 +93,11 @@ class ConvertrooClient
 
         $payload = [];
         $listId = null;
-        $list ??= $this->config['list'] ?? null;
-
         if ($list !== null && $list !== '') {
             $payload['list_id'] = $listId = $this->resolveListId((string) $list);
         }
 
-        $tags = $this->normalizeTags(array_merge((array) ($this->config['tags'] ?? []), $tags));
+        $tags = $this->normalizeTags($tags);
 
         if ($tags !== []) {
             $payload['tags'] = $tags;

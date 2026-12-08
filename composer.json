@@ -2,6 +2,7 @@
     "name": "cleyversoncosta/convertroo-laravel",
     "description": "Add contacts (email, name, list and tags) to Convertroo from a Laravel application.",
     "type": "library",
+    "version": "0.2.0",
     "license": "MIT",
     "keywords": ["laravel", "convertroo", "email", "contacts", "marketing"],
     "require": {

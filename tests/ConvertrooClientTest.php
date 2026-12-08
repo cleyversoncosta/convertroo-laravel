@@ -93,18 +93,18 @@ class ConvertrooClientTest extends TestCase
         Http::assertNotSent(fn (Request $request) => $request->url() === self::IMPORT_URL);
     }
 
-    public function test_config_defaults_apply_and_merge_with_call_arguments(): void
+    public function test_config_confirmed_default_applies_with_call_arguments(): void
     {
         $this->fakeImport();
-        config(['convertroo.list' => self::LIST_ID, 'convertroo.tags' => ['app-users'], 'convertroo.confirmed' => true]);
+        config(['convertroo.confirmed' => true]);
         $this->app->forgetInstance(\Cleyverson\Convertroo\ConvertrooClient::class);
         Convertroo::clearResolvedInstances();
 
-        Convertroo::addContact('alex@example.com', tags: ['vip'], extra: ['phone' => '+15550000000']);
+        Convertroo::addContact('alex@example.com', list: self::LIST_ID, tags: ['vip'], extra: ['phone' => '+15550000000']);
 
         Http::assertSent(fn (Request $request) => $request->data() === [
             'list_id' => self::LIST_ID,
-            'tags' => ['app-users', 'vip'],
+            'tags' => ['vip'],
             'contacts' => [['email' => 'alex@example.com', 'phone' => '+15550000000', 'confirmed' => true]],
         ]);
     }
