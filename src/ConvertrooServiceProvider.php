@@ -1,0 +1,54 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Cleyverson\Convertroo;
+
+use Illuminate\Http\Client\Factory;
+use Illuminate\Support\ServiceProvider;
+
+class ConvertrooServiceProvider extends ServiceProvider
+{
+    public function register(): void
+    {
+        $this->mergeConfigFrom(__DIR__ . '/../config/convertroo.php', 'convertroo');
+
+        $this->app->singleton(ConvertrooClient::class, function ($app) {
+            $config = (array) $app['config']->get('convertroo', []);
+            $track = (array) ($config['track'] ?? []);
+
+            return new ConvertrooClient(
+                $app->make(Factory::class),
+                $config,
+                empty($track['enabled']) ? null : new ContactTracker(
+                    $app['db'],
+                    $track['connection'] ?? null,
+                    (string) ($track['table'] ?? 'convertroo_contacts'),
+                    (int) ($track['resend_after_days'] ?? 0),
+                ),
+                $app->bound('cache.store') ? $app['cache.store'] : null,
+            );
+        });
+
+        $this->app->alias(ConvertrooClient::class, 'convertroo');
+    }
+
+    public function boot(): void
+    {
+        if (! $this->app->runningInConsole()) {
+            return;
+        }
+
+        if ($this->app['config']->get('convertroo.track.enabled')) {
+            $this->loadMigrationsFrom(__DIR__ . '/../database/migrations');
+        }
+
+        $this->publishes([
+            __DIR__ . '/../config/convertroo.php' => config_path('convertroo.php'),
+        ], 'convertroo-config');
+
+        $this->publishes([
+            __DIR__ . '/../database/migrations' => database_path('migrations'),
+        ], 'convertroo-migrations');
+    }
+}
