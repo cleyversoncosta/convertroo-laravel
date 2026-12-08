@@ -10,7 +10,7 @@ The package is not on Packagist yet, so tell Composer where the git repository i
 
 ```json
 "repositories": [
-    { "type": "vcs", "url": "https://github.com/YOUR-ACCOUNT/laravel-convertroo" }
+    { "type": "vcs", "url": "https://github.com/cleyversoncosta/convertroo-laravel" }
 ]
 ```
 
