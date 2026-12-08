@@ -15,7 +15,7 @@ The package is not on Packagist yet, so tell Composer where the git repository i
 ```
 
 ```bash
-composer require cleyverson/laravel-convertroo:^0.1
+composer require cleyversoncosta/convertroo-laravel:^0.1
 ```
 
 Once the package is on Packagist, the `repositories` entry is no longer needed.

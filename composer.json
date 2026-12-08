@@ -1,5 +1,5 @@
 {
-    "name": "cleyverson/laravel-convertroo",
+    "name": "cleyversoncosta/convertroo-laravel",
     "description": "Add contacts (email, name, list and tags) to Convertroo from a Laravel application.",
     "type": "library",
     "license": "MIT",
