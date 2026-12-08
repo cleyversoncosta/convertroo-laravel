@@ -6,17 +6,19 @@ Requires PHP 8.2+ and Laravel 10–13.
 
 ## Installation
 
-The package is not on Packagist yet, so point Composer at the repository (or a local path) in your app's `composer.json`:
+The package is not on Packagist yet, so tell Composer where the git repository is in your app's `composer.json` (a remote URL or a local folder both work):
 
 ```json
 "repositories": [
-    { "type": "path", "url": "../_laravel_convertroo" }
+    { "type": "vcs", "url": "https://github.com/YOUR-ACCOUNT/laravel-convertroo" }
 ]
 ```
 
 ```bash
-composer require cleyverson/laravel-convertroo:@dev
+composer require cleyverson/laravel-convertroo:^0.1
 ```
+
+Once the package is on Packagist, the `repositories` entry is no longer needed.
 
 ```bash
 php artisan migrate
@@ -143,6 +145,35 @@ foreach ($result->failures() as $row) {
 Convertroo::lists();   // [['id' => '...', 'name' => 'Newsletter'], ...]
 Convertroo::options(); // lists, segments, custom fields and existing tags
 ```
+
+## Events and logs
+
+One event is fired per contact:
+
+| Event | When | Properties |
+| --- | --- | --- |
+| `Events\ContactSynced` | Convertroo accepted the contact | `email`, `contactId`, `created`, `listId`, `tags` |
+| `Events\ContactSkipped` | Not sent, nothing changed | `email`, `contactId` |
+| `Events\ContactRejected` | Convertroo refused the contact | `email`, `errors` |
+
+```php
+use Cleyverson\Convertroo\Events\ContactRejected;
+
+Event::listen(function (ContactRejected $event) {
+    // $event->email, $event->errors
+});
+```
+
+The package also writes to the application log:
+
+| Level | What |
+| --- | --- |
+| `error` | A request failed (bad key, missing scope, unknown list, network) |
+| `warning` | A contact was rejected, with its email and the errors |
+| `info` | A batch was sent, with created/updated/failed counts |
+| `debug` | A call was skipped entirely because nothing changed |
+
+Set `CONVERTROO_LOG_CHANNEL` to use a specific log channel, or `CONVERTROO_LOG=false` to turn logging off. Only rejected contacts are logged with their email address.
 
 ## Errors
 

@@ -27,6 +27,12 @@ class ConvertrooServiceProvider extends ServiceProvider
                     (int) ($track['resend_after_days'] ?? 0),
                 ),
                 $app->bound('cache.store') ? $app['cache.store'] : null,
+                $app->bound('events') ? $app['events'] : null,
+                match (true) {
+                    empty($config['log']['enabled']) || ! $app->bound('log') => null,
+                    empty($config['log']['channel']) => $app['log'],
+                    default => $app['log']->channel($config['log']['channel']),
+                },
             );
         });
 

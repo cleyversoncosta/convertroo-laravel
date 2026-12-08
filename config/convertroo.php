@@ -40,6 +40,14 @@ return [
         'resend_after_days' => (int) env('CONVERTROO_RESEND_AFTER_DAYS', 0),
     ],
 
+    // Log rejected contacts (warning), failed requests (error), sent batches
+    // (info) and skipped ones (debug). Null channel = the app's default.
+    // Rejected contacts are logged with their email address.
+    'log' => [
+        'enabled' => (bool) env('CONVERTROO_LOG', true),
+        'channel' => env('CONVERTROO_LOG_CHANNEL'),
+    ],
+
     // Connection/queue used by Convertroo::queue(). Null uses the app defaults.
     'queue' => [
         'connection' => env('CONVERTROO_QUEUE_CONNECTION'),

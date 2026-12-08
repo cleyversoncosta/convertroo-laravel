@@ -31,6 +31,8 @@ class ConvertrooClient
         private readonly array $config,
         private readonly ?ContactTracker $tracker = null,
         private readonly ?\Illuminate\Contracts\Cache\Repository $cache = null,
+        private readonly ?\Illuminate\Contracts\Events\Dispatcher $events = null,
+        private readonly ?\Psr\Log\LoggerInterface $logger = null,
     ) {
     }
 
@@ -123,6 +125,7 @@ class ConvertrooClient
             }
 
             $result = new ImportResult($skipped);
+            $this->report($result, $rows, $listId, $tags);
         }
 
         foreach (array_chunk($pending, self::BATCH_SIZE, true) as $batch) {
@@ -141,10 +144,52 @@ class ConvertrooClient
                 $this->tracker->record($synced, $listId, $tags);
             }
 
+            $this->report($sent, $rows, $listId, $tags);
             $result = $result->merge($sent);
         }
 
         return $result;
+    }
+
+    /**
+     * Fire an event per contact and log what happened.
+     *
+     * @param  array<int, array<string, mixed>>  $rows  The input contacts, by index.
+     * @param  array<int, string>  $tags
+     */
+    private function report(ImportResult $part, array $rows, ?string $listId, array $tags): void
+    {
+        if ($part->rows === []) {
+            return;
+        }
+
+        foreach ($part->rows as $row) {
+            $email = (string) ($rows[$row['index']]['email'] ?? '');
+            $id = isset($row['id']) ? (string) $row['id'] : null;
+
+            $this->events?->dispatch(match ($row['status']) {
+                'failed' => new Events\ContactRejected($email, (array) ($row['errors'] ?? [])),
+                'skipped' => new Events\ContactSkipped($email, $id),
+                default => new Events\ContactSynced($email, $id, $row['status'] === 'created', $listId, $tags),
+            });
+
+            if ($row['status'] === 'failed') {
+                $this->logger?->warning('Convertroo rejected a contact.', [
+                    'email' => $email,
+                    'errors' => $row['errors'] ?? [],
+                ]);
+            }
+        }
+
+        // Skips are routine, so they only show up at debug level.
+        $sent = $part->skippedCount() < count($part->rows);
+
+        $this->logger?->log($sent ? 'info' : 'debug', $sent ? 'Convertroo contacts sent.' : 'Convertroo contacts unchanged, not sent.', array_filter([
+            'created' => $part->createdCount(),
+            'updated' => $part->updatedCount(),
+            'skipped' => $part->skippedCount(),
+            'failed' => $part->failedCount(),
+        ]) + array_filter(['list_id' => $listId, 'tags' => $tags, 'import_id' => $part->importIds[0] ?? null]));
     }
 
     /**
@@ -248,6 +293,8 @@ class ConvertrooClient
         try {
             $response = $this->request()->{$method}($path, $data);
         } catch (ConnectionException $exception) {
+            $this->logger?->error('Could not reach Convertroo.', ['path' => $path, 'error' => $exception->getMessage()]);
+
             throw new ConvertrooException('Could not reach Convertroo: ' . $exception->getMessage(), previous: $exception);
         }
 
@@ -269,6 +316,8 @@ class ConvertrooClient
             429 => 'Convertroo rate limit exceeded.',
             default => "Convertroo request failed with HTTP {$response->status()}.",
         };
+
+        $this->logger?->error($message, ['status' => $response->status(), 'path' => $path]);
 
         throw new ConvertrooException($message, $response->status(), (array) ($response->json('errors') ?? []));
     }
