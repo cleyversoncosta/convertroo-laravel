@@ -15,7 +15,7 @@ The package is not on Packagist yet, so tell Composer where the git repository i
 ```
 
 ```bash
-composer require cleyversoncosta/convertroo-laravel:^0.1
+composer require cleyversoncosta/convertroo-laravel:^0.3
 ```
 
 Once the package is on Packagist, the `repositories` entry is no longer needed.
@@ -81,6 +81,8 @@ Convertroo::addContact('alex@example.com', 'Alex Smith', tags: ['signup']);   //
 
 A skipped `addContact()` still returns the contact id. In a batch, skipped rows have the status `skipped` and are counted by `$result->skippedCount()`.
 
+The table holds a hash of each email, not the address itself, and is tied to `CONVERTROO_URL` and `CONVERTROO_API_KEY`: after changing either (another workspace, a rotated key), every contact is sent once more. If the table is missing or unreachable, a warning is logged and contacts are sent as if tracking were off.
+
 The table only knows what this app sent. If a contact is deleted or edited inside Convertroo, the package does not notice. To send again:
 
 ```php
@@ -97,7 +99,10 @@ Or set `CONVERTROO_RESEND_AFTER_DAYS=30` to resend each unchanged contact once i
 
 ```php
 Convertroo::queue('alex@example.com', 'Alex Smith', 'Newsletter', ['customers']);
+Convertroo::force()->queue('alex@example.com'); // send even if unchanged
 ```
+
+The job is retried after a network failure, a rate limit or a server error. It fails at once when a retry cannot help: a rejected contact, a bad key, a missing scope or an unknown list.
 
 ### Other contact fields
 
@@ -116,11 +121,11 @@ Set `confirmed` to `true` only when your app has verified the address and holds 
 
 ### Many contacts
 
-The list and tags apply to the whole batch. Any number of contacts can be passed; they are sent 100 per request.
+The list and tags apply to the whole batch. Any number of contacts can be passed; they are sent 100 per request. The input is read 500 contacts at a time, so a lazy collection or `cursor()` keeps memory flat on large tables.
 
 ```php
 $result = Convertroo::addContacts(
-    User::query()->get()->map(fn ($user) => ['email' => $user->email, 'name' => $user->name]),
+    User::query()->cursor()->map(fn ($user) => ['email' => $user->email, 'name' => $user->name]),
     list: 'Newsletter',
     tags: ['app-users'],
 );
@@ -176,11 +181,21 @@ Set `CONVERTROO_LOG_CHANNEL` to use a specific log channel, or `CONVERTROO_LOG=f
 | Situation | `addContact()` | `addContacts()` |
 | --- | --- | --- |
 | Convertroo refuses a contact (invalid email, unknown custom field, quota) | throws `ContactRejectedException` | reported in `$result->failures()` |
-| Missing key, bad key (401), missing scope (403), unknown list, network failure | throws `ConvertrooException` | throws `ConvertrooException` |
+| Missing key, bad key (401), missing scope (403), unknown list, network failure, unexpected response | throws `ConvertrooException` | throws `ConvertrooException` |
 
-`ContactRejectedException` extends `ConvertrooException`. Both expose `$status` (HTTP status) and `$errors` (validation errors by field).
+`ContactRejectedException` extends `ConvertrooException`. Both expose `$status` (HTTP status), `$errors` (validation errors by field) and `retryable()` (whether trying again later can succeed).
 
-Connection errors, HTTP 429 and HTTP 5xx are retried (3 attempts by default) before an exception is thrown.
+Connection errors, HTTP 429 and HTTP 5xx are retried (3 attempts by default) before an exception is thrown. The wait starts at `CONVERTROO_RETRY_DELAY_MS` (500), doubles on each attempt and follows the server's `Retry-After` when that is longer, up to `CONVERTROO_RETRY_MAX_DELAY_MS` (5000).
+
+When `addContacts()` needs several requests and a later one fails, the contacts already sent stay sent. The exception's `$partial` is the `ImportResult` up to that point, and running the call again skips them:
+
+```php
+try {
+    $result = Convertroo::addContacts($contacts);
+} catch (ConvertrooException $exception) {
+    $exception->partial?->createdCount();
+}
+```
 
 ```php
 use Cleyverson\Convertroo\Exceptions\ConvertrooException;

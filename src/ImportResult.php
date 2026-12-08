@@ -32,6 +32,19 @@ class ImportResult
         return new self($rows, isset($response['import_id']) ? [(string) $response['import_id']] : []);
     }
 
+    /**
+     * One result out of several, ordered by position in the input.
+     *
+     * @param  array<int, self>  $parts
+     */
+    public static function combine(array $parts): self
+    {
+        $rows = array_merge([], ...array_map(fn (self $part) => $part->rows, $parts));
+        usort($rows, fn (array $a, array $b) => $a['index'] <=> $b['index']);
+
+        return new self($rows, array_merge([], ...array_map(fn (self $part) => $part->importIds, $parts)));
+    }
+
     public function merge(self $other): self
     {
         $rows = array_merge($this->rows, $other->rows);

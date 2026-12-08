@@ -19,10 +19,15 @@ return [
 
     // Attempts for connection errors, HTTP 429 and HTTP 5xx.
     'retries' => (int) env('CONVERTROO_RETRIES', 3),
+    // The delay doubles on each attempt and follows the server's Retry-After
+    // when that is longer, up to the maximum.
     'retry_delay_ms' => (int) env('CONVERTROO_RETRY_DELAY_MS', 500),
+    'retry_max_delay_ms' => (int) env('CONVERTROO_RETRY_MAX_DELAY_MS', 5000),
 
     // Remember what was sent for each email (in a local table) and skip
     // contacts that have not changed since. Requires `php artisan migrate`.
+    // The table holds a hash of each email, not the address, and is tied to
+    // the URL and API key above: changing either sends every contact again.
     'track' => [
         'enabled' => (bool) env('CONVERTROO_TRACK', true),
         'connection' => env('CONVERTROO_TRACK_CONNECTION'),

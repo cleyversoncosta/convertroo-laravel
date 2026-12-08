@@ -25,6 +25,7 @@ class ConvertrooServiceProvider extends ServiceProvider
                     $track['connection'] ?? null,
                     (string) ($track['table'] ?? 'convertroo_contacts'),
                     (int) ($track['resend_after_days'] ?? 0),
+                    sha1(($config['url'] ?? '') . '|' . ($config['key'] ?? '')),
                 ),
                 $app->bound('cache.store') ? $app['cache.store'] : null,
                 $app->bound('events') ? $app['events'] : null,

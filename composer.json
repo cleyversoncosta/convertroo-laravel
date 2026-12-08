@@ -2,18 +2,13 @@
     "name": "cleyversoncosta/convertroo-laravel",
     "description": "Add contacts (email, name, list and tags) to Convertroo from a Laravel application.",
     "type": "library",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "license": "MIT",
     "keywords": ["laravel", "convertroo", "email", "contacts", "marketing"],
     "require": {
         "php": "^8.2",
         "guzzlehttp/guzzle": "^7.5",
-        "illuminate/bus": "^10.0|^11.0|^12.0|^13.0",
-        "illuminate/contracts": "^10.0|^11.0|^12.0|^13.0",
-        "illuminate/database": "^10.0|^11.0|^12.0|^13.0",
-        "illuminate/http": "^10.0|^11.0|^12.0|^13.0",
-        "illuminate/queue": "^10.0|^11.0|^12.0|^13.0",
-        "illuminate/support": "^10.0|^11.0|^12.0|^13.0"
+        "laravel/framework": "^10.0|^11.0|^12.0|^13.0"
     },
     "require-dev": {
         "orchestra/testbench": "^8.0|^9.0|^10.0|^11.0",

@@ -11,6 +11,9 @@ use Illuminate\Support\Carbon;
 /**
  * Remembers what was last sent to Convertroo for each email, so a contact
  * is only sent again when something about it actually changed.
+ *
+ * Emails are not stored: the `email` column holds a SHA-256 of the workspace
+ * scope and the normalised address, which is all a lookup needs.
  */
 class ContactTracker
 {
@@ -19,6 +22,7 @@ class ContactTracker
         private readonly ?string $connection,
         private readonly string $table,
         private readonly int $resendAfterDays = 0,
+        private readonly string $scope = '',
     ) {
     }
 
@@ -46,10 +50,15 @@ class ContactTracker
     public function find(array $emails): array
     {
         $found = [];
+        $ids = [];
 
-        foreach (array_chunk(array_values(array_unique(array_filter($emails))), 500) as $chunk) {
+        foreach (array_filter($emails) as $email) {
+            $ids[$this->id($email)] = $email;
+        }
+
+        foreach (array_chunk(array_map('strval', array_keys($ids)), 500) as $chunk) {
             foreach ($this->table()->whereIn('email', $chunk)->get() as $row) {
-                $found[$row->email] = [
+                $found[$ids[$row->email]] = [
                     'hash' => (string) $row->fields_hash,
                     'lists' => (array) json_decode((string) $row->lists, true),
                     'tags' => (array) json_decode((string) $row->tags, true),
@@ -105,7 +114,7 @@ class ContactTracker
         foreach ($contacts as $email => $contact) {
             $lists = $known[$email]['lists'] ?? [];
             $rows[] = [
-                'email' => (string) $email,
+                'email' => $this->id((string) $email),
                 'fields_hash' => $contact['hash'],
                 'lists' => json_encode(array_values(array_unique($listId === null ? $lists : [...$lists, $listId]))),
                 'tags' => json_encode(array_values(array_unique([...($known[$email]['tags'] ?? []), ...$tags]))),
@@ -124,7 +133,16 @@ class ContactTracker
     {
         $email === null
             ? $this->table()->delete()
-            : $this->table()->where('email', self::key($email))->delete();
+            : $this->table()->where('email', $this->id(self::key($email)))->delete();
+    }
+
+    /**
+     * What stands in for an email in the table. Scoped, so that pointing the
+     * app at another workspace does not make its contacts look synced.
+     */
+    public function id(string $key): string
+    {
+        return hash('sha256', $this->scope . '|' . $key);
     }
 
     private function table(): Builder

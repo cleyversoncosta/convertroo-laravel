@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Cleyverson\Convertroo\Jobs;
 
 use Cleyverson\Convertroo\ConvertrooClient;
-use Cleyverson\Convertroo\Exceptions\ContactRejectedException;
+use Cleyverson\Convertroo\Exceptions\ConvertrooException;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -32,15 +32,21 @@ class AddContactJob implements ShouldQueue
         public readonly ?string $list = null,
         public readonly array $tags = [],
         public readonly array $extra = [],
+        public readonly bool $force = false,
     ) {
     }
 
     public function handle(ConvertrooClient $convertroo): void
     {
         try {
-            $convertroo->addContact($this->email, $this->name, $this->list, $this->tags, $this->extra);
-        } catch (ContactRejectedException $exception) {
-            // Retrying will not make an invalid contact valid.
+            ($this->force ? $convertroo->force() : $convertroo)
+                ->addContact($this->email, $this->name, $this->list, $this->tags, $this->extra);
+        } catch (ConvertrooException $exception) {
+            if ($exception->retryable()) {
+                throw $exception;
+            }
+
+            // Retrying will not fix an invalid contact, a bad key or an unknown list.
             $this->fail($exception);
         }
     }

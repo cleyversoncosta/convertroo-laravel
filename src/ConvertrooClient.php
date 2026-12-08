@@ -20,6 +20,9 @@ class ConvertrooClient
     /** Convertroo accepts at most this many contacts per request. */
     public const BATCH_SIZE = 100;
 
+    /** How many input contacts are read and looked up in the tracking table at a time. */
+    private const LOOKUP_SIZE = 500;
+
     /** @var array<string, string>|null lower-cased list name => list id */
     private ?array $listIds = null;
 
@@ -64,14 +67,15 @@ class ConvertrooClient
             throw new ContactRejectedException($email, $result->failures()[0]['errors'] ?? []);
         }
 
-        return (string) $result->succeeded()[0]['id'];
+        return (string) ($result->succeeded()[0]['id'] ?? '');
     }
 
     /**
      * Add (or update) many contacts. The list and tags apply to all of them.
      * Batches larger than 100 are split into several requests.
      *
-     * Rejected rows do not throw: inspect the returned ImportResult.
+     * Rejected rows do not throw: inspect the returned ImportResult. When a
+     * request fails, the exception's `partial` holds the result so far.
      * With tracking enabled, contacts that have not changed since they were
      * last sent are not sent again (status `skipped`).
      *
@@ -80,73 +84,196 @@ class ConvertrooClient
      */
     public function addContacts(iterable $contacts, ?string $list = null, array $tags = []): ImportResult
     {
-        $rows = [];
-
-        foreach ($contacts as $contact) {
-            $row = is_array($contact) ? $contact : ['email' => (string) $contact];
-            $rows[] = $row + ['confirmed' => (bool) ($this->config['confirmed'] ?? false)];
-        }
-
-        if ($rows === []) {
-            return new ImportResult();
-        }
-
-        $payload = [];
-        $listId = null;
-        if ($list !== null && $list !== '') {
-            $payload['list_id'] = $listId = $this->resolveListId((string) $list);
-        }
-
         $tags = $this->normalizeTags($tags);
+        $payload = $tags === [] ? [] : ['tags' => $tags];
+        $listId = null;
+        $first = true;
 
-        if ($tags !== []) {
-            $payload['tags'] = $tags;
-        }
+        /** @var array<int, ImportResult> $parts */
+        $parts = [];
+        $pending = []; // input index => contact, waiting to fill a request
+        $meta = [];    // input index => ['key' => normalised email, 'hash' => fields fingerprint]
 
-        $keys = array_map(fn (array $row) => ContactTracker::key($row['email'] ?? ''), $rows);
-        $hashes = array_map(ContactTracker::hash(...), $rows);
-        $result = new ImportResult();
-        $pending = $rows;
+        $flush = function (array $batch) use (&$parts, &$meta, &$payload, &$listId, $tags): void {
+            $parts[] = $this->sendBatch($batch, $meta, $payload, $listId, $tags);
 
-        // Leave out contacts Convertroo already has in exactly this state.
-        if ($this->tracker !== null && ! $this->force) {
-            $known = $this->tracker->find($keys);
-            $skipped = [];
-
-            foreach ($rows as $index => $row) {
-                $record = $known[$keys[$index]] ?? null;
-
-                if ($this->tracker->isSynced($record, $hashes[$index], $listId, $tags)) {
-                    $skipped[] = ['index' => $index, 'status' => 'skipped', 'id' => $record['id']];
-                    unset($pending[$index]);
-                }
+            foreach (array_keys($batch) as $index) {
+                unset($meta[$index]);
             }
+        };
 
-            $result = new ImportResult($skipped);
-            $this->report($result, $rows, $listId, $tags);
-        }
+        try {
+            // The input is read a slice at a time, so a lazy collection or a
+            // cursor is never held in memory as a whole.
+            foreach ($this->slices($contacts) as $rows) {
+                if ($first) {
+                    $first = false;
 
-        foreach (array_chunk($pending, self::BATCH_SIZE, true) as $batch) {
-            $response = $this->send('post', 'contacts/import', $payload + ['contacts' => array_values($batch)]);
-            $sent = ImportResult::fromResponse((array) $response->json(), array_keys($batch));
-
-            if ($this->tracker !== null) {
-                $synced = [];
-
-                foreach ($sent->succeeded() as $row) {
-                    if ($keys[$row['index']] !== '') {
-                        $synced[$keys[$row['index']]] = ['hash' => $hashes[$row['index']], 'id' => $row['id'] ?? null];
+                    if ($list !== null && $list !== '') {
+                        $listId = $this->resolveListId((string) $list);
+                        $payload = ['list_id' => $listId] + $payload;
                     }
                 }
 
-                $this->tracker->record($synced, $listId, $tags);
+                foreach ($rows as $index => $row) {
+                    $meta[$index] = ['key' => ContactTracker::key($row['email'] ?? ''), 'hash' => ContactTracker::hash($row)];
+                }
+
+                // Leave out contacts Convertroo already has in exactly this state.
+                if ($this->tracker !== null && ! $this->force) {
+                    $known = $this->known(array_column(array_intersect_key($meta, $rows), 'key'));
+                    $skipped = [];
+                    $all = $rows;
+
+                    foreach ($all as $index => $row) {
+                        $record = $known[$meta[$index]['key']] ?? null;
+
+                        if ($this->tracker->isSynced($record, $meta[$index]['hash'], $listId, $tags)) {
+                            $skipped[] = ['index' => $index, 'status' => 'skipped', 'id' => $record['id']];
+                            unset($rows[$index], $meta[$index]);
+                        }
+                    }
+
+                    if ($skipped !== []) {
+                        $parts[] = $part = new ImportResult($skipped);
+                        $this->report($part, $all, $listId, $tags);
+                    }
+                }
+
+                $pending += $rows;
+
+                while (count($pending) >= self::BATCH_SIZE) {
+                    $flush(array_slice($pending, 0, self::BATCH_SIZE, true));
+                    $pending = array_slice($pending, self::BATCH_SIZE, null, true);
+                }
             }
 
-            $this->report($sent, $rows, $listId, $tags);
-            $result = $result->merge($sent);
+            if ($pending !== []) {
+                $flush($pending);
+            }
+        } catch (ConvertrooException $exception) {
+            // Earlier requests of this call may have gone through.
+            $exception->partial = ImportResult::combine($parts);
+
+            throw $exception;
         }
 
-        return $result;
+        return ImportResult::combine($parts);
+    }
+
+    /**
+     * Normalise the input and cut it into slices, keeping each contact's
+     * position in the input as its key.
+     *
+     * @param  iterable<int, array<string, mixed>|string>  $contacts
+     * @return \Generator<int, array<int, array<string, mixed>>>
+     */
+    private function slices(iterable $contacts): \Generator
+    {
+        $confirmed = (bool) ($this->config['confirmed'] ?? false);
+        $slice = [];
+        $index = 0;
+
+        foreach ($contacts as $contact) {
+            $row = is_array($contact) ? $contact : ['email' => (string) $contact];
+            $slice[$index++] = $row + ['confirmed' => $confirmed];
+
+            if (count($slice) === self::LOOKUP_SIZE) {
+                yield $slice;
+                $slice = [];
+            }
+        }
+
+        if ($slice !== []) {
+            yield $slice;
+        }
+    }
+
+    /**
+     * Send one request and remember what Convertroo accepted.
+     *
+     * @param  array<int, array<string, mixed>>  $batch  Contacts by input index.
+     * @param  array<int, array{key: string, hash: string}>  $meta
+     * @param  array<string, mixed>  $payload
+     * @param  array<int, string>  $tags
+     */
+    private function sendBatch(array $batch, array $meta, array $payload, ?string $listId, array $tags): ImportResult
+    {
+        $response = $this->send('post', 'contacts/import', $payload + ['contacts' => array_values($batch)]);
+        $results = $response->json('results');
+
+        $valid = is_array($results) && count($results) === count($batch);
+
+        foreach ($valid ? $results : [] as $row) {
+            $valid = $valid && is_array($row) && isset($row['index'], $row['status']);
+        }
+
+        if (! $valid) {
+            $message = 'Convertroo returned an unexpected response: expected one result per contact.';
+            $this->logger?->error($message, ['status' => $response->status(), 'path' => 'contacts/import']);
+
+            throw new ConvertrooException($message, $response->status());
+        }
+
+        $sent = ImportResult::fromResponse((array) $response->json(), array_keys($batch));
+
+        if ($this->tracker !== null) {
+            $synced = [];
+
+            foreach ($sent->succeeded() as $row) {
+                $key = $meta[$row['index']]['key'] ?? '';
+
+                if ($key !== '') {
+                    $synced[$key] = ['hash' => $meta[$row['index']]['hash'], 'id' => isset($row['id']) ? (string) $row['id'] : null];
+                }
+            }
+
+            $this->remember($synced, $listId, $tags);
+        }
+
+        $this->report($sent, $batch, $listId, $tags);
+
+        return $sent;
+    }
+
+    /**
+     * What the tracker knows about these emails. Tracking is an optimisation:
+     * when its table cannot be read, every contact is simply sent.
+     *
+     * @param  array<int, string>  $keys
+     * @return array<string, array<string, mixed>>
+     */
+    private function known(array $keys): array
+    {
+        try {
+            return $this->tracker?->find($keys) ?? [];
+        } catch (\Throwable $exception) {
+            $this->trackingFailed($exception);
+
+            return [];
+        }
+    }
+
+    /**
+     * @param  array<string, array{hash: string, id: ?string}>  $synced
+     * @param  array<int, string>  $tags
+     */
+    private function remember(array $synced, ?string $listId, array $tags): void
+    {
+        try {
+            $this->tracker?->record($synced, $listId, $tags);
+        } catch (\Throwable $exception) {
+            // The contacts are already in Convertroo: failing here would make
+            // the caller (or a queued job) send them again.
+            $this->trackingFailed($exception);
+        }
+    }
+
+    private function trackingFailed(\Throwable $exception): void
+    {
+        $this->logger?->warning('Convertroo contact tracking is unavailable (has `php artisan migrate` been run?). Contacts are sent without it.', [
+            'error' => $exception->getMessage(),
+        ]);
     }
 
     /**
@@ -218,7 +345,7 @@ class ConvertrooClient
      */
     public function queue(string $email, ?string $name = null, ?string $list = null, array $tags = [], array $extra = []): PendingDispatch
     {
-        return AddContactJob::dispatch($email, $name, $list, $tags, $extra)
+        return AddContactJob::dispatch($email, $name, $list, $tags, $extra, $this->force)
             ->onConnection($this->config['queue']['connection'] ?? null)
             ->onQueue($this->config['queue']['name'] ?? null);
     }
@@ -342,11 +469,35 @@ class ConvertrooClient
             ->timeout((int) ($this->config['timeout'] ?? 30))
             ->retry(
                 max(1, (int) ($this->config['retries'] ?? 3)),
-                (int) ($this->config['retry_delay_ms'] ?? 500),
+                fn (int $attempt, ?\Throwable $exception = null) => $this->retryDelay($attempt, $exception),
                 fn ($exception) => $exception instanceof ConnectionException
                     || ($exception instanceof RequestException
                         && ($exception->response->serverError() || $exception->response->status() === 429)),
                 throw: false,
             );
+    }
+
+    /**
+     * Milliseconds to wait before the next attempt: the configured delay,
+     * doubled on each attempt, or the server's Retry-After when that is
+     * longer. Never more than `retry_max_delay_ms`.
+     *
+     * @internal
+     */
+    public function retryDelay(int $attempt, ?\Throwable $exception = null): int
+    {
+        $delay = max(0, (int) ($this->config['retry_delay_ms'] ?? 500)) * 2 ** min(10, max(0, $attempt - 1));
+
+        if ($exception instanceof RequestException) {
+            $after = trim((string) $exception->response->header('Retry-After'));
+
+            if (is_numeric($after)) {
+                $delay = max($delay, (int) round((float) $after * 1000));
+            } elseif ($after !== '' && ($date = strtotime($after)) !== false) {
+                $delay = max($delay, ($date - time()) * 1000);
+            }
+        }
+
+        return (int) min($delay, max(0, (int) ($this->config['retry_max_delay_ms'] ?? 5000)));
     }
 }

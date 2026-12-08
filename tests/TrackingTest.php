@@ -115,7 +115,10 @@ class TrackingTest extends TestCase
         Convertroo::addContacts(['bad', 'ok@example.com']);
         Convertroo::addContacts(['bad', 'ok@example.com']);
 
-        $this->assertSame(['ok@example.com'], DB::table('convertroo_contacts')->pluck('email')->all());
+        // Only the accepted contact is remembered, and as a hash: the address is not stored.
+        $stored = DB::table('convertroo_contacts')->pluck('email')->all();
+        $this->assertCount(1, $stored);
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{64}$/', $stored[0]);
         Http::assertSentCount(2);
         Http::assertSent(fn (Request $request) => array_column($request['contacts'], 'email') === ['bad']);
     }
